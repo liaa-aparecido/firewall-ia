@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 dashboard_v2.py — Dashboard com mapa de ataques em tempo real
-Acesso: http://172.16.0.125:8080
+Acesso: http://172.16.0.139:8080
 Versão: 2.0.0
 """
 import argparse, base64, csv, json, os, queue, ssl, subprocess
@@ -938,7 +938,9 @@ def main():
     t = threading.Thread(target=atualizar_cache, args=(args.intervalo,), daemon=True)
     t.start()
 
-    print(f"[OK] Dashboard disponível em http://172.16.0.125:{args.port}")
+    import socket as _sock
+    _ip = _sock.gethostbyname(_sock.gethostname())
+    print(f"[OK] Dashboard disponível em http://{_ip}:{args.port}")
     print(f"[OK] Mapa com {len(_alertas_mapa)} origens de ataque reais")
     app.run(host=args.host, port=args.port, debug=False, threaded=True)
 

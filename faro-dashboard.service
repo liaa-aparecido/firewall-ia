@@ -1,0 +1,17 @@
+[Unit]
+Description=Faro Dashboard — Firewall IA Monitor
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=aparecido
+WorkingDirectory=/home/aparecido/firewall-ia
+ExecStart=/usr/bin/python3 /home/aparecido/firewall-ia/scripts/dashboard_v2.py --port 8080 --host 0.0.0.0
+Restart=on-failure
+RestartSec=5
+StandardOutput=append:/home/aparecido/firewall-ia/reports/dashboard.log
+StandardError=append:/home/aparecido/firewall-ia/reports/dashboard.log
+
+[Install]
+WantedBy=multi-user.target

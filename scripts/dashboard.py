@@ -9,7 +9,7 @@ Exibe ao vivo:
   - Últimas propostas geradas
   - Log de eventos do dashboard
 
-Acesso: http://172.16.0.125:8080
+Acesso: http://172.16.0.139:8080
 Atualização automática via SSE (Server-Sent Events) a cada 15 segundos.
 
 Uso:
@@ -603,7 +603,7 @@ def main():
     )
     t.start()
 
-    print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Dashboard disponível em http://172.16.0.125:{args.port}")
+    print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Dashboard disponível em http://172.16.0.139:{args.port}")
     print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Atualização automática a cada {args.intervalo}s")
     print("  Ctrl+C para parar.\n")
 

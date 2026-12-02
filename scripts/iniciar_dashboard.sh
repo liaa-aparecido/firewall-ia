@@ -14,7 +14,7 @@ caso="${1:-start}"
 caso_start() {
     if [ -f "$PIDFILE" ] && kill -0 "$(cat $PIDFILE)" 2>/dev/null; then
         echo "[INFO] Dashboard já está rodando (PID $(cat $PIDFILE))"
-        echo "       Acesse: http://172.16.0.125:${PORTA}"
+        echo "       Acesse: http://172.16.0.139:${PORTA}"
         exit 0
     fi
     mkdir -p "${PROJETO}/reports"
@@ -25,7 +25,7 @@ caso_start() {
     sleep 3
     if kill -0 "$(cat $PIDFILE)" 2>/dev/null; then
         echo "[OK]  Dashboard rodando (PID $(cat $PIDFILE))"
-        echo "      Acesse: http://172.16.0.125:${PORTA}"
+        echo "      Acesse: http://172.16.0.139:${PORTA}"
         echo "      Log:    $LOGFILE"
     else
         echo "[ERRO] Falha ao iniciar. Verifique: $LOGFILE"
@@ -56,7 +56,7 @@ caso_status() {
     if [ -f "$PIDFILE" ] && kill -0 "$(cat $PIDFILE)" 2>/dev/null; then
         PID=$(cat "$PIDFILE")
         echo "[OK] Dashboard rodando — PID $PID"
-        echo "     Acesse: http://172.16.0.125:${PORTA}"
+        echo "     Acesse: http://172.16.0.139:${PORTA}"
         curl -s "http://localhost:${PORTA}/api/status" | python3 -m json.tool 2>/dev/null || true
     else
         echo "[PARADO] Dashboard não está rodando."
