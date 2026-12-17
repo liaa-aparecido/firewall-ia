@@ -126,12 +126,16 @@ def coletar_regras_ia(cfg: dict) -> list[dict]:
 
 def coletar_pf_regras_ia() -> list[str]:
     """Lê regras PF ativas via SSH (pfctl -sr | grep 9034)."""
+    cfg_ssh = carregar_config()
+    ssh_dest = cfg_ssh.get("OPNSENSE_SSH", "root@172.16.0.1")
     try:
         result = subprocess.run(
             ["ssh", "-i", str(Path.home() / ".ssh/id_ed25519"),
              "-o", "StrictHostKeyChecking=no",
              "-o", "ConnectTimeout=5",
-             "root@172.16.0.1",
+             "-o", "BatchMode=yes",
+             "-o", "PasswordAuthentication=no",
+             ssh_dest,
              "pfctl -sr | grep IA-aparecido || pfctl -sr | grep 9034"],
             capture_output=True, text=True, timeout=10,
         )
