@@ -19,30 +19,36 @@ PY="$(command -v python3 || true)"
 
 RUNPY="python3"   # fallback padrão; virá do venv se der certo
 
-if [ -d .venv ] && [ -x .venv/bin/python ]; then
+if [ -d .venv ] && [ -x .venv/bin/python ] && [ -x .venv/bin/pip ]; then
   RUNPY="./.venv/bin/python"
 else
-  "$PY" -m venv .venv 2>/dev/null
-  if [ -x .venv/bin/python ]; then
+  rm -rf .venv
+  "$PY" -m venv .venv >/dev/null 2>&1 || true
+  if [ -x .venv/bin/python ] && [ -x .venv/bin/pip ]; then
     RUNPY="./.venv/bin/python"
   else
     rm -rf .venv
-    warn "venv indisponível (instale python3-venv). Usando python3 do sistema."
-    # tentativa best-effort de instalar o pacote ausente (pode pedir sudo)
+    RUNPY="python3"
+    warn "venv indisponível — usando python3 do sistema."
     command -v apt-get >/dev/null 2>&1 \
       && sudo -n apt-get install -y -q python3-venv >/dev/null 2>&1 \
-      && "$PY" -m venv .venv 2>/dev/null \
-      && [ -x .venv/bin/python ] && RUNPY="./.venv/bin/python"
+      && "$PY" -m venv .venv >/dev/null 2>&1 \
+      && [ -x .venv/bin/python ] && [ -x .venv/bin/pip ] && RUNPY="./.venv/bin/python"
   fi
 fi
 
 if [ "$RUNPY" = "./.venv/bin/python" ]; then
-  ./.venv/bin/pip -q install -r requirements.txt \
-    && ok "dependências instaladas (venv)"
+  ./.venv/bin/pip -q install -r requirements.txt && ok "dependências instaladas (venv)"
 else
-  python3 -m pip install -q --user flask requests 2>/dev/null \
-    || python3 -m pip install -q --user --break-system-packages flask requests 2>/dev/null \
-    || warn "instale flask manualmente: pip install --user flask"
+  if python3 -c "import flask, requests" >/dev/null 2>&1; then
+    ok "dependências já presentes no sistema"
+  else
+    python3 -m pip install -q --user flask requests >/dev/null 2>&1 \
+      || python3 -m pip install -q --user --break-system-packages flask requests >/dev/null 2>&1 \
+      || sudo -n apt-get install -y -q python3-flask python3-requests >/dev/null 2>&1 \
+      || warn "instale manualmente: sudo apt install python3-flask python3-requests"
+    python3 -c "import flask" >/dev/null 2>&1 && ok "flask disponível" || true
+  fi
   ok "ambiente: python3 do sistema"
 fi
 
