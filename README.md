@@ -62,6 +62,9 @@ bash scripts/sync_once.sh                        # copia eve.json + filterlogs
 .venv/bin/python scripts/dashboard_v2.py --port 8082 # dashboard com mapa
 ```
 
+(Se a sua máquina não tiver `python3-venv`, o instalador cai para o `python3`
+do sistema — nesse caso troque `.venv/bin/python` por `python3` nos comandos.)
+
 Sincronização contínua de logs (a cada 5 min):
 
 ```bash
@@ -107,7 +110,7 @@ OPNsense: aponte `data/raw/` para os samples e execute os scripts normalmente.
 ## Testes
 
 ```bash
-.venv/bin/python -m unittest discover -s tests
+python3 -m unittest discover -s tests   # ou .venv/bin/python -m unittest ...
 ```
 
 ## Licença e contexto
