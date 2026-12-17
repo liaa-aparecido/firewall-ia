@@ -1,190 +1,116 @@
-# Firewall IA
+# Faro — regras de firewall geradas por correlação de logs
 
-> Pipeline que correlaciona alertas do Suricata com o filterlog do OPNsense/PF,
-> classifica cada alerta por desfecho e propõe regras de bloqueio via API REST.
+O Faro correlaciona os alertas do Suricata com o filterlog do OPNsense por
+**Community ID**, classifica cada alerta por desfecho (BLOQUEADO / PASSOU /
+SEM_REGISTRO), separa o resíduo em três trilhas (interna, reputação,
+comportamento) e propõe regras de bloqueio via API REST do OPNsense — sem
+LLM escrevendo direto no firewall.
 
-![Python](https://img.shields.io/badge/Python-3.11+-blue)
-![Tests](https://img.shields.io/badge/tests-140%20passing-brightgreen)
-![License](https://img.shields.io/badge/license-MIT-green)
-![Status](https://img.shields.io/badge/status-Fase%203%20concluída-yellow)
+Site do projeto: https://liaa-aparecido.github.io/
 
----
+## Resultados (período de estudo: set–out/2026)
 
-## Resultados
-
-| Métrica | Valor |
+| Indicador | Valor |
 |---|---|
-| Alertas analisados | 48.915 |
-| BLOQUEADOS (Suricata + PF) | 165 |
-| PASSARAM (tráfego legítimo) | 6.012 |
-| SEM REGISTRO (default deny) | 42.639 |
-| Regras IA-aparecido ativas | 5 |
-| Community ID ativo desde | 02/11/2026 |
-| Testes automatizados | 140 |
-| Filterlog analisado | 31 dias (10,6M fluxos) |
+| Alertas Suricata analisados | 48.915 |
+| Tratados pelo PF (SEM_REGISTRO + BLOQUEADO) | 42.639 + 165 (87,3%) |
+| Fluxos que passaram (PASSOU + AMBOS) | 6.012 + 99 |
+| Trilha interna (host 192.168.15.200) | 6.495 alertas |
+| Exploit real (CVE-2021-35394, UDP 9034) | 8 alertas → 5 IPs bloqueados |
+| Falso positivo (336.049 fluxos benignos rotulados) | 0% |
 
-### Hipóteses
+Fontes por número: `reports/correlacao_v2/resumo_v2.json` (desfechos e
+trilhas), `reports/correlacao_sid2044008/resumo.json` (SID 2044008) e
+`exports/validacao_trafego_benigno.json` (rotulagem benigna: fluxos com
+desfecho `pass` e origem RFC1918 no filterlog de 7 dias).
 
-| Hipótese | Descrição | Status |
-|---|---|---|
-| H1 | Maioria dos alertas já é bloqueada pelo PF | Confirmada (87,3%) |
-| H2 | Divergência entre feeds explica os que passam | Parcial |
-| H3 | Regras de comportamento generalizam melhor que IP | Não conclusivo |
-| H4 | Regras do pipeline batem o CrowdSec | Respondida (ambos 0%) |
-| H5 | LLM propõe regras comparáveis às heurísticas | Sem resíduo para testar |
-
----
-
-## Arquitetura
-
-```
-                    Internet
-                        |
-                   igb0 (WAN)
-                   /         \
-            cópia          original
-              |              |
-        Suricata IDS    PF Packet Filter
-        (wire/pcap)     (pass / block)
-              |              |
-          eve.json      filterlog
-              |              |
-              +------=-------+
-                     |
-            correlacionar_v2.py
-            (Community ID junta os dois)
-                     |
-            +--------+--------+
-            |                 |
-     propor_regra.py    dashboard.py
-     (POST addRule)       (:8080 ao vivo)
-            |
-     OPNsense / PF
-     (5 regras ativas)
-```
-
----
-
-## Pré-requisitos
-
-- Python 3.11+
-- OPNsense com API REST habilitada
-- Suricata em modo IDS (wire/pcap) com community-id ativo
-- Log em pass habilitado no PF
-
-## Instalação
+## Início rápido (3 comandos)
 
 ```bash
-git clone https://github.com/Aparecido-Junior-Dev/firewall-ia.git
+git clone https://github.com/liaa-aparecido/firewall-ia.git
 cd firewall-ia
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+./instalar.sh
 ```
 
-## Uso
+O instalador pede apenas host do OPNsense e, opcionalmente, a API key/secret.
+Sem credenciais, os dashboards sobem mesmo assim (sem dados do OPNsense).
+
+### O que o instalador faz
+
+1. Cria `.venv` e instala `requirements.txt`
+2. Copia `config/opnsense_api.conf.example` → `config/opnsense_api.conf`
+   e preenche com o que você digitar
+3. Gera chave SSH (`~/.ssh/id_ed25519`) e mostra a pública para colar no
+   OPNsense (habilita PF ao vivo + sincronização de logs)
+4. Testa a API do OPNsense
+5. Pergunta se sobe o dashboard
+
+### Credenciais do OPNsense
+
+Em **System > Access > API Keys**, gere uma chave para um usuário com permissão
+de firewall. Cole key e secret no instalador (ou direto em
+`config/opnsense_api.conf`). Para o SSH, cole a chave pública exibida no
+campo *authorized keys* do usuário root do OPNsense.
+
+## Uso diário
 
 ```bash
-# 1. Correlacionar alertas Suricata x PF (gera CSV com desfecho)
-python scripts/correlacionar_v2.py
-
-# 2. Propor regras (envia via API REST do OPNsense)
-python scripts/propor_regra.py
-
-# 3. Dashboard ao vivo (http://localhost:8080)
-python scripts/dashboard.py
-
-# 4. Ativar Community ID no Suricata
-python scripts/ativar_community_id.py
-
-# 5. Investigar alertas sem candidato
-python scripts/investigar_sem_candidato.py
-
-# 6. Coletar feeds de reputação (snapshot diário)
-python scripts/coletar_feeds.py
-
-# 7. Split temporal (Fase 3)
-python scripts/split_temporal.py
-
-# 8. Avaliar famílias de regras
-python scripts/avaliar_familias.py
+bash scripts/sync_once.sh                        # copia eve.json + filterlogs
+.venv/bin/python scripts/correlacionar_v2.py     # correlação por Community ID
+.venv/bin/python scripts/propor_regra.py         # propõe/aplica regras (API REST)
+.venv/bin/python scripts/validar_trafego_benigno.py  # valida falso positivo
+.venv/bin/python scripts/dashboard_v2.py --port 8082 # dashboard com mapa
 ```
 
-## Testes
+Sincronização contínua de logs (a cada 5 min):
 
 ```bash
-pytest tests/ -v
+bash scripts/sincronizar_logs.sh   # loop em background
 ```
-
----
 
 ## Estrutura
 
 ```
-firewall-ia/
-├── README.md              # Este arquivo
-├── DATASET.md            # Ficha completa do dataset
-├── requirements.txt      # Dependências Python
-├── LICENSE               # Licença MIT
-├── .gitignore            # Ignora credenciais, dados brutos, venv
-├── scripts/              # Scripts executáveis
-│   ├── correlacionar_v2.py    # Correlação EVE x filterlog (Community ID)
-│   ├── propor_regra.py        # Propõe regras via API REST
-│   ├── dashboard.py           # Dashboard web Flask (:8080)
-│   ├── ativar_community_id.py # Ativa community-id no Suricata
-│   ├── investigar_sem_candidato.py  # Analisa alertas sem par no PF
-│   ├── analisar_alertas_blacklist.py  # Cruza alertas com blacklist
-│   ├── coletar_feeds.py       # Coleta snapshot diário dos feeds
-│   ├── split_temporal.py      # Fase 3: split temporal e avaliação
-│   ├── avaliar_familias.py    # Avalia famílias vs CrowdSec
-│   └── iniciar_dashboard.sh  # Script de inicialização
-├── src/                 # Código-fonte reutilizável
-├── tests/               # 140 testes (pytest)
-│   ├── test_correlacionador.py
-│   ├── test_correlacionar_v2.py
-│   └── test_propor_regra.py
-├── config/              # Configuração (gitignored: credenciais API)
-├── data/raw/            # Dados brutos (gitignored: IPs reais / LGPD)
-├── exports/             # CSVs e análises exportadas
-└── reports/             # Relatórios e evidências de execução
+scripts/    correlacionar_v2.py, propor_regra.py, avaliar_familias.py,
+            split_temporal.py, validar_trafego_benigno.py, coletar_feeds.py,
+            dashboard.py (v1), dashboard_v2.py (mapa), sync_once.sh
+reports/    saídas por execução (resumos JSON/MD, CSVs, propostas)
+exports/    validações e resultados consolidados (JSON/MD/CSV)
+docs/       especificacao_ia.md, mapa_cobertura.md
+samples/    amostras de eve.json e filterlog para teste offline
+tests/      testes dos correlacionadores e do propor_regra
+static/     d3, topojson e GeoJSON usados pelo dashboard v2
 ```
 
----
+## Pipeline
 
-## Critério de seleção de candidatos
+```
+eve.json (Suricata) ─┐
+                     ├─ Community ID ─> desfecho por alerta
+filterlog (OPNsense) ┘        │
+              ┌───────────────┼────────────────┐
+        trilha interna   trilha reputação   trilha comportamento
+        6.495 alertas    1.377 alertas       8 exploit real (CVE-2021-35394)
+        suppress no IDS  medir latência de   └─> propor_regra.py ─> API REST
+                          feeds                   (heurística determinística)
+```
 
-1. **Community ID igual** nos dois arquivos (eve.json e filterlog) - mesmo fluxo
-2. **PF registrou bloqueio** (pf_acao = block) para esse fluxo
-3. **Verificação de duplicata**: consulta API do OPNsense por regras com prefixo `IA-aparecido`
-   - Se existe: ignora (já bloqueado)
-   - Se não existe: cria regra nova
+As 5 regras aplicadas vêm do `propor_regra.py` sobre os candidatos do
+correlacionador; o LLM (Claude 3.5 Sonnet, arquitetura de seleção) não gerou
+regra nesta rodada por falta de resíduo novo (H5 em aberto).
 
-## Onde entra a IA
+## Reproduzir offline
 
-- **Hoje**: método totalmente determinístico (critério fixo, auditável)
-- **Fase 3**: LLM entra como 4ª família de regras, comparada com as heurísticas
-- **Segurança**: LLM nunca escreve direto no firewall - passa pelo simulador primeiro
+Os arquivos em `samples/` permitem rodar correlação e proposta de regras sem
+OPNsense: aponte `data/raw/` para os samples e execute os scripts normalmente.
 
----
+## Testes
 
-## Dataset
+```bash
+.venv/bin/python -m unittest discover -s tests
+```
 
-Ver [DATASET.md](DATASET.md) para a ficha completa:
-- Modo e interface do Suricata
-- Versão das regras
-- Período exato dos alertas
-- Lacunas de cobertura
-- Fontes da blacklist
-- Host interno investigado
+## Licença e contexto
 
----
-
-## Autor
-
-**Aparecido de Souza Vieira Junior**
-Mestrado 2026 - UNIPAMPA
-Disciplina LIAA - Prof. Diego Kreutz
-
-## Licença
-
-MIT - ver [LICENSE](LICENSE)
+Projeto da disciplina LIAA 2026/2 (PPGES/Unipampa, prof. Diego Kreutz).
+Veja `LICENSE` e `DATASET.md` para detalhes de dados e proveniência.
