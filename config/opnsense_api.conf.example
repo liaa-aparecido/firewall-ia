@@ -1,0 +1,7 @@
+# config/opnsense_api.conf — copie para config/opnsense_api.conf e preencha
+# Gere a chave em: OPNsense > System > Access > API Keys
+OPNSENSE_HOST=172.16.0.1
+OPNSENSE_API_KEY=cole_a_api_key_aqui
+OPNSENSE_API_SECRET=cole_o_secret_aqui
+OPNSENSE_VERIFY_TLS=false
+OPNSENSE_SSH=root@172.16.0.1
