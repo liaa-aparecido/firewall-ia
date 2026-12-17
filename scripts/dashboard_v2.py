@@ -10,12 +10,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from flask import Flask, Response, render_template_string, jsonify
 
-BASE_DIR    = Path(__file__).resolve().parent if '__file__' in dir() else Path.cwd()
+BASE_DIR    = Path(__file__).resolve().parent
 PROJECT_DIR = BASE_DIR.parent if BASE_DIR.name == "scripts" else BASE_DIR
 CONFIG_FILE = PROJECT_DIR / "config" / "opnsense_api.conf"
 RESUMO_V2   = PROJECT_DIR / "reports" / "correlacao_v2" / "resumo_v2.json"
 PROPOSTAS   = PROJECT_DIR / "reports" / "propostas_regras"
-EVE_FILE    = PROJECT_DIR / "data" / "raw" / "suricata" / "eve_20260927_20261004.json"
+EVE_FILE    = PROJECT_DIR / "data" / "raw" / "suricata" / "eve_atual.json"
+# Fallback para arquivo histórico se o atual não existir
+if not EVE_FILE.exists():
+    EVE_FILE = PROJECT_DIR / "data" / "raw" / "suricata" / "eve_20260927_20261004.json"
 VERSION     = "2.0.0"
 
 # ── Geolocalização dos blocos de IP mais comuns nos alertas reais ──────────
@@ -55,6 +58,28 @@ GEO_DB = {
     "121.171": {"lat": 35.9,  "lon":127.8,  "pais": "Coreia do Sul","flag": "🇰🇷"},
     "165.245": {"lat": 37.1,  "lon": -95.7, "pais": "EUA",          "flag": "🇺🇸"},
     "74.81":   {"lat": 37.1,  "lon": -95.7, "pais": "EUA",          "flag": "🇺🇸"},
+    # Brasil (provedor e redes nacionais)
+    "177.9":   {"lat":-15.0,  "lon":-47.0,  "pais": "Brasil",       "flag": "🇧🇷"},
+    "177.188": {"lat":-15.0,  "lon":-47.0,  "pais": "Brasil",       "flag": "🇧🇷"},
+    "200.9":   {"lat":-15.0,  "lon":-47.0,  "pais": "Brasil",       "flag": "🇧🇷"},
+    "200.161": {"lat":-15.0,  "lon":-47.0,  "pais": "Brasil",       "flag": "🇧🇷"},
+    "200.147": {"lat":-15.0,  "lon":-47.0,  "pais": "Brasil",       "flag": "🇧🇷"},
+    "201.0":   {"lat":-15.0,  "lon":-47.0,  "pais": "Brasil",       "flag": "🇧🇷"},
+    "201.73":  {"lat":-15.0,  "lon":-47.0,  "pais": "Brasil",       "flag": "🇧🇷"},
+    "191.34":  {"lat":-15.0,  "lon":-47.0,  "pais": "Brasil",       "flag": "🇧🇷"},
+    "191.191": {"lat":-15.0,  "lon":-47.0,  "pais": "Brasil",       "flag": "🇧🇷"},
+    "57.144":  {"lat": 46.2,  "lon":  2.2,  "pais": "França",       "flag": "🇫🇷"},
+    "142.251": {"lat": 37.1,  "lon":-95.7,  "pais": "EUA (Google)", "flag": "🇺🇸"},
+    "172.253": {"lat": 37.1,  "lon":-95.7,  "pais": "EUA (Google)", "flag": "🇺🇸"},
+    "162.243": {"lat": 37.1,  "lon":-95.7,  "pais": "EUA",          "flag": "🇺🇸"},
+    "104.21":  {"lat": 37.1,  "lon":-95.7,  "pais": "EUA (CF)",     "flag": "🇺🇸"},
+    "172.67":  {"lat": 37.1,  "lon":-95.7,  "pais": "EUA (CF)",     "flag": "🇺🇸"},
+    "185.174": {"lat": 46.2,  "lon":  2.2,  "pais": "França",       "flag": "🇫🇷"},
+    "20.106":  {"lat": 37.1,  "lon":-95.7,  "pais": "EUA (Azure)",  "flag": "🇺🇸"},
+    "52.167":  {"lat": 37.1,  "lon":-95.7,  "pais": "EUA (Azure)",  "flag": "🇺🇸"},
+    "23.192":  {"lat": 37.1,  "lon":-95.7,  "pais": "EUA (Akamai)", "flag": "🇺🇸"},
+    "2.20":    {"lat": 55.4,  "lon": -3.4,  "pais": "Reino Unido",  "flag": "🇬🇧"},
+    "17.57":   {"lat": 37.1,  "lon":-95.7,  "pais": "EUA (Apple)",  "flag": "🇺🇸"},
 }
 
 def geo_ip(ip: str) -> dict:
@@ -67,6 +92,41 @@ def geo_ip(ip: str) -> dict:
     return {"lat": 0, "lon": 0, "pais": "Desconhecido", "flag": "🌐"}
 
 # ── Config OPNsense ─────────────────────────────────────────────────────────
+
+def _carregar_alertas_filterlog():
+    """Extrai IPs bloqueados do filterlog para o mapa."""
+    import re
+    from collections import Counter
+    from datetime import date, timedelta
+    ip_counter = Counter()
+    today = date.today().strftime("%Y%m%d")
+    yest  = (date.today() - timedelta(days=1)).strftime("%Y%m%d")
+    for fname in ["filter_%s.log" % today, "filter_%s.log" % yest]:
+        fpath = PROJECT_DIR / "data" / "raw" / "pf" / fname
+        if not fpath.exists():
+            continue
+        with fpath.open(errors="replace") as fh:
+            for line in fh:
+                if ",block," not in line:
+                    continue
+                for part in line.split(","):
+                    part = part.strip()
+                    if re.match(r"^\d+\.\d+\.\d+\.\d+$", part):
+                        if not part.startswith("191.203") and not part.startswith("172.16"):
+                            ip_counter[part] += 1
+                            break
+    result = []
+    for ip, count in ip_counter.most_common(40):
+        g = geo_ip(ip)
+        if g["lat"] == 0:
+            continue
+        nivel = "high" if count > 50 else "medium" if count > 10 else "low"
+        result.append({"ip": ip, "lat": g["lat"], "lon": g["lon"],
+                        "pais": g["pais"], "flag": g["flag"],
+                        "count": count, "sig": "PF block", "nivel": nivel})
+    return result
+
+
 def carregar_config():
     cfg = {}
     if not CONFIG_FILE.exists():
@@ -111,6 +171,8 @@ def coletar_pf_via_ssh():
     try:
         result = subprocess.run(
             ["ssh", "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=5",
+             "-o", "BatchMode=yes",
+             "-o", "PasswordAuthentication=no",
              "root@172.16.0.1", "pfctl -sr | grep 9034"],
             capture_output=True, text=True, timeout=10,
         )
@@ -143,8 +205,9 @@ _alertas_lock = threading.Lock()
 
 def carregar_alertas_eve():
     """Carrega alertas externos do eve.json e geoocaliza."""
-    if not EVE_FILE.exists():
-        return []
+    if not EVE_FILE.exists() or EVE_FILE.stat().st_size < 500:
+        # Sem EVE ou muito pequeno — usar filterlog em tempo real
+        return _carregar_alertas_filterlog()
     alertas = []
     from collections import Counter
     contagem = Counter()
@@ -256,8 +319,8 @@ HTML = r"""<!DOCTYPE html>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Firewall IA — Dashboard</title>
-<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+<script src="/static/js/d3.min.js"></script>
+<script src="/static/js/topojson.min.js"></script>
 <style>
 :root{--bg:#07101c;--card:#111f33;--card2:#162640;--line:#1e3050;
   --azul:#4f91ff;--verde:#22d67a;--amar:#f5c518;--verm:#f04d4d;
@@ -728,7 +791,7 @@ mapWrap.addEventListener('mouseleave', function() { mapTip.style.display = 'none
 // ── Inicialização ─────────────────────────────────────────────────────────
 function initMapa() {
   setMapSize();
-  d3.json('https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-110m.json')
+  d3.json('/static/data/countries-110m.json')
     .then(function(world) {
       drawSVG(world);       // seta mapReady=true e constrói nodes se alertasPend != null
     })
@@ -746,7 +809,7 @@ window.addEventListener('resize', function() {
   rt = setTimeout(function() {
     setMapSize();
     // Redesenhar SVG com nova projeção
-    d3.json('https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-110m.json')
+    d3.json('/static/data/countries-110m.json')
       .then(function(world) { drawSVG(world); if (nodes.length) buildNodes(nodes); });
   }, 300);
 });
@@ -803,7 +866,6 @@ function renderDados(d) {
         +'</tr>';
     });
   } // fim if alertas.length > 0
-  }
 
   // Regras IA
   var regras = (d.regras_ia||[]).filter(function(r){return !r.erro;});
@@ -872,7 +934,14 @@ fetch('/dados').then(function(r){return r.json();}).then(renderDados).catch(cons
 </html>"""
 
 # ── Flask ───────────────────────────────────────────────────────────────────
-app = Flask(__name__)
+app = Flask(__name__, static_folder=str(PROJECT_DIR / "static"), static_url_path="/static")
+from flask import send_from_directory
+import pathlib as _pathlib
+STATIC_DIR = PROJECT_DIR / "static"
+
+# static servido pelo Flask built-in (static_folder no __init__)
+
+
 _intervalo_global = 15
 
 @app.route("/")
@@ -937,6 +1006,21 @@ def main():
 
     t = threading.Thread(target=atualizar_cache, args=(args.intervalo,), daemon=True)
     t.start()
+    # Sincronização periódica dos logs do OPNsense
+    def _sync_loop():
+        import subprocess, time
+        sync_script = str(PROJECT_DIR / "scripts" / "sync_once.sh")
+        while True:
+            try:
+                subprocess.run(["bash", "-c",
+                    f"SSH_KEY={Path.home() / '.ssh/id_ed25519'} "
+                    f"bash {sync_script} --once 2>/dev/null || true"],
+                    timeout=60, capture_output=True)
+            except Exception:
+                pass
+            time.sleep(300)
+    ts = threading.Thread(target=_sync_loop, daemon=True)
+    ts.start()
 
     import socket as _sock
     _ip = _sock.gethostbyname(_sock.gethostname())
