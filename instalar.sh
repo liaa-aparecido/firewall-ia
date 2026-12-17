@@ -13,16 +13,38 @@ warn() { echo -e "${YELLOW}[aviso]${NC} $*"; }
 
 say "Instalando o Faro em $PROJ"
 
-# 1. Python + venv ----------------------------------------------------------
+# 1. Python + ambiente --------------------------------------------------------
 PY="$(command -v python3 || true)"
 [ -n "$PY" ] || { warn "python3 não encontrado. Instale e rode de novo."; exit 1; }
-if [ ! -d .venv ]; then
-  "$PY" -m venv .venv 2>/dev/null || {
-    warn "venv falhou (faltando python3-venv?). Tentando --system-site-packages..."
-    "$PY" -m venv --system-site-packages .venv
-  }
+
+RUNPY="python3"   # fallback padrão; virá do venv se der certo
+
+if [ -d .venv ] && [ -x .venv/bin/python ]; then
+  RUNPY="./.venv/bin/python"
+else
+  "$PY" -m venv .venv 2>/dev/null
+  if [ -x .venv/bin/python ]; then
+    RUNPY="./.venv/bin/python"
+  else
+    rm -rf .venv
+    warn "venv indisponível (instale python3-venv). Usando python3 do sistema."
+    # tentativa best-effort de instalar o pacote ausente (pode pedir sudo)
+    command -v apt-get >/dev/null 2>&1 \
+      && sudo -n apt-get install -y -q python3-venv >/dev/null 2>&1 \
+      && "$PY" -m venv .venv 2>/dev/null \
+      && [ -x .venv/bin/python ] && RUNPY="./.venv/bin/python"
+  fi
 fi
-./.venv/bin/pip -q install -r requirements.txt && ok "dependências instaladas"
+
+if [ "$RUNPY" = "./.venv/bin/python" ]; then
+  ./.venv/bin/pip -q install -r requirements.txt \
+    && ok "dependências instaladas (venv)"
+else
+  python3 -m pip install -q --user flask requests 2>/dev/null \
+    || python3 -m pip install -q --user --break-system-packages flask requests 2>/dev/null \
+    || warn "instale flask manualmente: pip install --user flask"
+  ok "ambiente: python3 do sistema"
+fi
 
 # 2. Config do OPNsense -----------------------------------------------------
 if [ ! -f config/opnsense_api.conf ]; then
@@ -84,13 +106,14 @@ PY
 # 6. Dashboard --------------------------------------------------------------
 read -rp "Subir o dashboard agora? [s/N]: " UP
 if [ "${UP:-n}" = "s" ]; then
-  bash scripts/iniciar_dashboard.sh start all || nohup ./.venv/bin/python scripts/dashboard_v2.py --port 8082 >/dev/null 2>&1 &
+  bash scripts/iniciar_dashboard.sh start all 2>/dev/null \
+    || nohup python3 scripts/dashboard_v2.py --port 8082 >/dev/null 2>&1 &
   IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
   ok "dashboard v2: http://${IP:-localhost}:8082"
 fi
 
 ok "pronto. Logs sincronizam com: bash scripts/sync_once.sh"
 say "fluxo completo:"
-echo "  .venv/bin/python scripts/correlacionar_v2.py   # correlaciona"
-echo "  .venv/bin/python scripts/propor_regra.py       # propõe/aplica regras"
-echo "  .venv/bin/python scripts/validar_trafego_benigno.py  # valida FP"
+echo "  $RUNPY scripts/correlacionar_v2.py   # correlaciona"
+echo "  $RUNPY scripts/propor_regra.py       # propõe/aplica regras"
+echo "  $RUNPY scripts/validar_trafego_benigno.py  # valida FP"
